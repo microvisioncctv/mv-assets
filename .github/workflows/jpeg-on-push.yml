@@ -1,0 +1,71 @@
+name: تحويل PNG لـJPEG
+
+# كل مرة يترفع فيها PNG على الريبو، بيتعمل جنبه .jpg تلقائي.
+# إنستجرام بياخد JPEG بس، فاللينك اللي بيتحط في image_url يبقى على .jpg
+# ومحدش محتاج يفتكر يحوّل بإيده.
+
+on:
+  push:
+    paths:
+      - "**.png"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mv-assets-jpeg
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    if: "!contains(github.event.head_commit.message, '[skip-convert]')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: تنزيل الريبو
+        uses: actions/checkout@v4
+
+      - name: تجهيز بايثون
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: تجهيز Pillow
+        run: pip install --quiet pillow
+
+      - name: تحويل أي PNG مالوش .jpg
+        run: |
+          set -e
+          python3 - <<'PY'
+          import glob
+          import os
+
+          from PIL import Image
+
+          made = []
+          for path in sorted(glob.glob("**/*.png", recursive=True)):
+              jpg = os.path.splitext(path)[0] + ".jpg"
+              if os.path.exists(jpg):
+                  continue
+              image = Image.open(path).convert("RGB")
+              image.save(jpg, "JPEG", quality=92, subsampling=0)
+              made.append(jpg)
+              print("converted %s -> %s %s" % (path, jpg, image.size))
+          print("total: %d" % len(made))
+          with open("/tmp/made.txt", "w", encoding="utf-8") as handle:
+              handle.write("\n".join(made))
+          PY
+
+      - name: كوميت الـJPG
+        run: |
+          set -e
+          if [ ! -s /tmp/made.txt ]; then
+            echo "مفيش صور محتاجة تحويل."
+            exit 0
+          fi
+          git config user.name "mv-assets-bot"
+          git config user.email "mv-assets-bot@users.noreply.github.com"
+          git add -A -- '*.jpg'
+          git commit -m "تحويل PNG لـJPEG تلقائي [skip-convert]"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push
